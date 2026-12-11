@@ -30,7 +30,7 @@ MODELS = [
 # GEMINI API WITH AUTOMATIC RETRY AND FALLBACK
 def generate_ai_response(client, history):
 
-    max_attempts = 3
+    max_attempts = 1
     last_error = None
 
     for model in MODELS:
