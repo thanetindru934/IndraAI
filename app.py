@@ -4,7 +4,12 @@ import pandas as pd
 from scipy.stats import ttest_ind
 from google import genai
 
-st.set_page_config(page_title="Indra AI", layout="wide")
+st.set_page_config(
+    page_title="Indra AI",
+    page_icon="🤖",
+    layout="wide"
+)
+
 st.title("🤖 Indra AI Assistant")
 
 menu = st.sidebar.radio(
@@ -15,15 +20,20 @@ menu = st.sidebar.radio(
 # AI CHATBOT
 if menu == "AI Chatbot":
 
-    client = genai.Client(
-        api_key=st.secrets["GEMINI_API_KEY"]
-    )
+    try:
+        client = genai.Client(
+            api_key=st.secrets["GEMINI_API_KEY"]
+        )
+    except Exception:
+        st.error("Gemini API key is missing or incorrectly configured.")
+        st.stop()
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
     if st.sidebar.button("Clear Chat"):
         st.session_state.messages = []
+        st.rerun()
 
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
@@ -62,8 +72,43 @@ if menu == "AI Chatbot":
                     {"role": "assistant", "content": answer}
                 )
 
-            except Exception:
-                st.error("Request failed. Check API key, model and quota.")
+            except Exception as e:
+
+                error_code = getattr(e, "code", "Unknown")
+                error_status = getattr(e, "status", "Unknown")
+
+                st.error("Gemini API request failed.")
+
+                if error_code == 429:
+                    st.warning(
+                        "Rate limit or quota exceeded. Please try again later."
+                    )
+
+                elif error_code in (401, 403):
+                    st.warning(
+                        "Authentication or permission error. Check your API key."
+                    )
+
+                elif error_code == 404:
+                    st.warning(
+                        "Gemini model not found or unavailable."
+                    )
+
+                elif error_code == 400:
+                    st.warning(
+                        "Invalid request or model configuration."
+                    )
+
+                elif error_code in (500, 503):
+                    st.warning(
+                        "Gemini server is temporarily unavailable."
+                    )
+
+                with st.expander("Technical Error Details"):
+                    st.write("Error Type:", type(e).__name__)
+                    st.write("Error Code:", error_code)
+                    st.write("Error Status:", error_status)
+
                 st.session_state.messages.pop()
 
 # DATA ANALYTICS
@@ -130,7 +175,9 @@ else:
 
                     if pd.isna(result.pvalue):
                         st.warning("Test result is undefined.")
+
                     elif result.pvalue < 0.05:
                         st.success("Reject the Null Hypothesis")
+
                     else:
                         st.info("Fail to Reject the Null Hypothesis")
