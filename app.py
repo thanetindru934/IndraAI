@@ -20,61 +20,99 @@ menu = st.sidebar.radio(
 )
 
 
-# GEMINI API WITH AUTOMATIC RETRY
+# PRIMARY AND BACKUP AI MODELS
+MODELS = [
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite"
+]
+
+
+# GEMINI API WITH AUTOMATIC RETRY AND FALLBACK
 def generate_ai_response(client, history):
 
     max_attempts = 3
+    last_error = None
 
-    for attempt in range(max_attempts):
+    for model in MODELS:
 
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.1-flash-lite",
-                contents=history,
-                config=types.GenerateContentConfig(
-                    thinking_config=types.ThinkingConfig(
-                        thinking_level="MINIMAL"
+        for attempt in range(max_attempts):
+
+            try:
+
+                response = client.models.generate_content(
+                    model=model,
+                    contents=history,
+                    config=types.GenerateContentConfig(
+                        thinking_config=types.ThinkingConfig(
+                            thinking_level="MINIMAL"
+                        )
                     )
                 )
-            )
 
-            return response.text or "No text response."
+                return response.text or "No text response.", model
 
-        except Exception as e:
+            except Exception as e:
 
-            error_code = getattr(e, "code", None)
+                last_error = e
+                error_code = getattr(e, "code", None)
 
-            if error_code in (500, 503) and attempt < max_attempts - 1:
+                # Retry temporary server errors
+                if error_code in (500, 502, 503, 504):
 
-                time.sleep(2 ** (attempt + 1))
+                    if attempt < max_attempts - 1:
+                        time.sleep(2 ** (attempt + 1))
+                        continue
 
-            else:
-                raise
+                    # Switch to backup model
+                    break
+
+                # Switch model if quota or model availability fails
+                elif error_code in (429, 404):
+                    break
+
+                # Stop for other errors
+                else:
+                    raise
+
+    if last_error is not None:
+        raise last_error
+
+    raise RuntimeError("No AI model available.")
 
 
 # AI CHATBOT
 if menu == "AI Chatbot":
 
     try:
+
         client = genai.Client(
             api_key=st.secrets["GEMINI_API_KEY"]
         )
 
     except Exception:
-        st.error("Gemini API key is missing or incorrectly configured.")
+
+        st.error(
+            "Gemini API key is missing or incorrectly configured."
+        )
+
         st.stop()
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
     if st.sidebar.button("Clear Chat"):
+
         st.session_state.messages = []
         st.rerun()
 
     for message in st.session_state.messages:
 
         with st.chat_message(message["role"]):
+
             st.write(message["content"])
+
+            if "model" in message:
+                st.caption(f"Powered by: {message['model']}")
 
     prompt = st.chat_input("Ask me anything...")
 
@@ -101,14 +139,20 @@ if menu == "AI Chatbot":
 
                 with st.spinner("Thinking..."):
 
-                    answer = generate_ai_response(
+                    answer, used_model = generate_ai_response(
                         client, history
                     )
 
                 st.write(answer)
 
+                st.caption(f"Powered by: {used_model}")
+
                 st.session_state.messages.append(
-                    {"role": "assistant", "content": answer}
+                    {
+                        "role": "assistant",
+                        "content": answer,
+                        "model": used_model
+                    }
                 )
 
             except Exception as e:
@@ -127,7 +171,7 @@ if menu == "AI Chatbot":
                 elif error_code in (401, 403):
 
                     st.warning(
-                        "Authentication or permission error. Check your API key."
+                        "Authentication or permission error. Check your API key and model access."
                     )
 
                 elif error_code == 404:
@@ -142,10 +186,10 @@ if menu == "AI Chatbot":
                         "Invalid request or model configuration."
                     )
 
-                elif error_code in (500, 503):
+                elif error_code in (500, 502, 503, 504):
 
                     st.warning(
-                        "Gemini is temporarily unavailable after multiple attempts. Please try again later."
+                        "Both AI models are temporarily unavailable. Please try again later."
                     )
 
                 with st.expander("Technical Error Details"):
