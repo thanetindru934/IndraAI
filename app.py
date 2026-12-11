@@ -1,0 +1,136 @@
+
+import streamlit as st
+import pandas as pd
+from scipy.stats import ttest_ind
+from google import genai
+
+st.set_page_config(page_title="Indra AI", layout="wide")
+st.title("🤖 Indra AI Assistant")
+
+menu = st.sidebar.radio(
+    "Select functionality",
+    ["AI Chatbot", "Data Analytics"]
+)
+
+# AI CHATBOT
+if menu == "AI Chatbot":
+
+    client = genai.Client(
+        api_key=st.secrets["GEMINI_API_KEY"]
+    )
+
+    if "messages" not in st.session_state:
+        st.session_state.messages = []
+
+    if st.sidebar.button("Clear Chat"):
+        st.session_state.messages = []
+
+    for message in st.session_state.messages:
+        with st.chat_message(message["role"]):
+            st.write(message["content"])
+
+    prompt = st.chat_input("Ask me anything...")
+
+    if prompt:
+        with st.chat_message("user"):
+            st.write(prompt)
+
+        st.session_state.messages.append(
+            {"role": "user", "content": prompt}
+        )
+
+        history = [
+            {
+                "role": "model" if m["role"] == "assistant" else "user",
+                "parts": [{"text": m["content"]}]
+            }
+            for m in st.session_state.messages
+        ]
+
+        with st.chat_message("assistant"):
+            try:
+                with st.spinner("Thinking..."):
+                    response = client.models.generate_content(
+                        model="gemini-3.1-flash-lite",
+                        contents=history
+                    )
+
+                answer = response.text or "No text response."
+                st.write(answer)
+
+                st.session_state.messages.append(
+                    {"role": "assistant", "content": answer}
+                )
+
+            except Exception:
+                st.error("Request failed. Check API key, model and quota.")
+                st.session_state.messages.pop()
+
+# DATA ANALYTICS
+else:
+
+    file = st.file_uploader(
+        "Upload CSV Dataset", type="csv"
+    )
+
+    if file is not None:
+
+        df = pd.read_csv(file)
+
+        st.subheader("Original Dataset")
+        st.dataframe(df)
+
+        # Data Wrangling
+        df = df.drop_duplicates()
+
+        st.subheader("Cleaned Dataset")
+        st.dataframe(df)
+
+        # Descriptive Statistics
+        st.subheader("Descriptive Statistics")
+        st.write(df.describe(include="all"))
+
+        columns = df.select_dtypes(
+            include="number"
+        ).columns.tolist()
+
+        # Data Visualisation
+        if columns:
+            st.subheader("Data Visualisation")
+
+            column = st.selectbox(
+                "Select Variable", columns
+            )
+
+            st.bar_chart(df[column])
+
+        # Statistical Analysis
+        if len(columns) >= 2:
+
+            st.subheader("Welch's Two-Sample T-Test")
+
+            group_a = st.selectbox("Group A", columns)
+            group_b = st.selectbox("Group B", columns, index=1)
+
+            if st.button("Perform T-Test"):
+
+                a = df[group_a].dropna()
+                b = df[group_b].dropna()
+
+                if group_a == group_b or min(len(a), len(b)) < 2:
+                    st.error("Select two distinct, valid samples.")
+
+                else:
+                    result = ttest_ind(
+                        a, b, equal_var=False
+                    )
+
+                    st.write("T-statistic:", result.statistic)
+                    st.write("P-value:", result.pvalue)
+
+                    if pd.isna(result.pvalue):
+                        st.warning("Test result is undefined.")
+                    elif result.pvalue < 0.05:
+                        st.success("Reject the Null Hypothesis")
+                    else:
+                        st.info("Fail to Reject the Null Hypothesis")
